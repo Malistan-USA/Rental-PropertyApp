@@ -1,5 +1,4 @@
 
-import { comment } from 'postcss';
 import * as z from 'zod';
 import { ZodSchema } from 'zod';
 
@@ -40,7 +39,7 @@ export function validateWithZodSchema<T>(
 ): T {
     const result = schema.safeParse(data);
     if (!result.success) {
-        const errors = result.error.errors.map((error) => error.message);
+        const errors = result.error.errors.map((error) => `${error.path.join('.')}: ${error.message}`);
         throw new Error(errors.join(', '))
     }
 
@@ -84,3 +83,12 @@ export const createReviewSchema = z.object({
         .min(10, { message: 'comment must be at least 10 characters' })
         .max(1000, { message: 'comment must be at most 1000 characters' }),
 });
+
+
+const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'invalid date' });
+
+export const createBookingSchema = z.object({
+    propertyId: z.string(),
+    checkIn: dateString,
+    checkOut: dateString
+})

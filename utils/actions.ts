@@ -5,14 +5,17 @@ import {
     profileSchema,
     validateWithZodSchema,
     propertySchema,
-    createReviewSchema
+    createReviewSchema,
+    createBookingSchema
 } from "./schemas";
 import db from './db';
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from 'next/navigation';
 import { uploadImage } from './supabase';
-import { render } from "react-dom";
+import { calculateTotals } from './calculateTotals';
+import { toUtcDate } from './calendar';
+
 
 
 
@@ -264,7 +267,11 @@ export const fetchPropertyDetails = async (id: string) => {
     return db.property.findUnique({
         where: { id },
         include: {
-            profile: { select: { firstName: true, profileImage: true } }
+            profile: { select: { firstName: true, profileImage: true } },
+            bookings: {
+                where: { checkOut: { gte: new Date() } },
+                select: { checkIn: true, checkOut: true }
+            }
         }
     })
 }
@@ -367,3 +374,247 @@ export const deleteReviewAction = async (
         return renderError(error);
     }
 };
+
+
+export const createBookingAction = async (
+    data: { propertyId: string; checkIn: string; checkOut: string },
+    prevState: any
+): Promise<{ message: string }> => {
+    const user = await getAuthUser();
+
+    try {
+        const validated = validateWithZodSchema(createBookingSchema, data);
+        const { propertyId } = validated;
+        const checkIn = toUtcDate(validated.checkIn);
+        const checkOut = toUtcDate(validated.checkOut);
+
+        const oneDay = 24 * 60 * 60 * 1000;
+        const totalNights = (checkOut.getTime() - checkIn.getTime()) / oneDay;
+        if (!(totalNights > 0)) throw new Error('Check out must be after check in');
+
+        // two days of slack, because "today" depends on the time zone
+        if (checkIn.getTime() < Date.now() - 2 * oneDay) {
+            throw new Error('Check in cannot be in the past');
+        }
+
+        const property = await db.property.findUnique({
+            where: { id: propertyId },
+            select: { price: true },
+        });
+        if (!property) throw new Error('Property not found');
+
+        const overlapping = await db.booking.findFirst({
+            where: {
+                propertyId,
+                checkIn: { lt: checkOut },
+                checkOut: { gt: checkIn },
+            },
+            select: { id: true },
+        });
+        if (overlapping) throw new Error('Some of these dates are already booked');
+
+        const { orderTotal } = calculateTotals({ totalNights, price: property.price });
+
+        await db.booking.create({
+            data: {
+                checkIn,
+                checkOut,
+                totalNights,
+                orderTotal,
+                propertyId,
+                profileId: user.id,
+            },
+        });
+    } catch (error) {
+        return renderError(error);
+    }
+
+    redirect('/bookings');
+};
+
+
+export const fetchBookings = async () => {
+    const user = await getAuthUser();
+
+    return db.booking.findMany({
+        where: { profileId: user.id },
+        include: {
+            property: { select: { id: true, name: true, country: true } },
+        },
+        orderBy: { checkIn: 'desc' },
+    });
+};
+
+
+export const deleteBookingAction = async (
+    data: { bookingId: string },
+    prevState: any
+): Promise<{ message: string }> => {
+    const user = await getAuthUser();
+
+    try {
+        await db.booking.deleteMany({
+            where: { id: data.bookingId, profileId: user.id },
+        });
+
+        revalidatePath('/bookings');
+        return { message: 'Booking deleted successfully' };
+    } catch (error) {
+        return renderError(error);
+    }
+};
+
+export const fetchRentals = async () => {
+
+    const user = await getAuthUser();
+
+    const rentals = await db.property.findMany({
+        where: { profileId: user.id },
+        select: {
+            id: true,
+            name: true,
+            price: true,
+            bookings: { select: { totalNights: true, orderTotal: true } }
+        },
+        orderBy: { createdAt: 'desc' }
+    });
+
+    return rentals.map(({ bookings, ...rental }) => ({
+        ...rental,
+        totalNights: bookings.reduce((sum, booking) => sum + booking.totalNights, 0),
+        totalIncome: bookings.reduce((sum, booking) => sum + booking.orderTotal, 0)
+    }))
+}
+
+export const fetchRentalDetails = async (propertyId: string) => {
+
+    const user = await getAuthUser();
+
+    return db.property.findFirst({
+        where: { id: propertyId, profileId: user.id }
+    })
+};
+
+export const updatePropertyAction = async (
+    prevState: any,
+    formData: FormData
+): Promise<{ message: string }> => {
+    const user = await getAuthUser();
+    const propertyId = String(formData.get('id'));
+
+    try {
+        const rawData = Object.fromEntries(formData);
+        const cleanData = validateWithZodSchema(propertySchema, rawData);
+
+        const result = await db.property.updateMany({
+            where: { id: propertyId, profileId: user.id },
+            data: cleanData
+        });
+
+        if (result.count === 0) throw new Error('Rental not found');
+
+
+    } catch (error) {
+
+        return renderError(error)
+    }
+
+    revalidatePath('/rentals');
+    redirect('/rentals')
+}
+
+export const updatePropertyImageAction = async (
+    prevState: any,
+    formData: FormData
+): Promise<{ message: string }> => {
+
+    const user = await getAuthUser();
+
+    const propertyId = String(formData.get('id'));
+
+    try {
+
+        const rental = await fetchRentalDetails(propertyId);
+        if (!rental) throw new Error('Rental not found');
+
+        const image = formData.get('image') as File;
+        const cleanImage = validateWithZodSchema(imageSchema, { image });
+
+        const fullPath = await uploadImage(cleanImage.image);
+
+        await db.property.updateMany({
+            where: { id: propertyId, profileId: user.id },
+            data: { image: fullPath },
+        });
+
+        revalidatePath(`/rentals/${propertyId}/edit`);
+        return { message: 'Image updated successfully' };
+
+    } catch (error) {
+        return renderError(error)
+    }
+}
+
+export const deleteRentalAction = async (
+    data: { propertyId: string },
+    prevState: any
+): Promise<{ message: string }> => {
+    const user = await getAuthUser();
+    const { propertyId } = data;
+
+    try {
+        const upcomingBooking = await db.booking.findFirst({
+            where: {
+                propertyId,
+                property: { profileId: user.id },
+                checkOut: { gte: new Date() }
+            },
+
+            select: { id: true }
+        });
+
+        if (upcomingBooking) throw new Error('This rental has upcoming bookings');
+
+        await db.property.deleteMany({
+            where: { id: propertyId, profileId: user.id }
+        });
+
+        revalidatePath('/rentals');
+        return { message: 'Rental deleted successfully' };
+
+    } catch (error) {
+
+        return renderError(error)
+    }
+}
+
+export const fetchReservations = async () => {
+    const user = await getAuthUser();
+
+    return db.booking.findMany({
+        where: { property: { profileId: user.id } },
+        include: {
+            property: { select: { id: true, name: true, country: true } },
+            profile: { select: { firstName: true, lastName: true } }
+        },
+
+        orderBy: { checkIn: 'desc' }
+    })
+}
+
+export const fetchReservationsStats = async () => {
+    const user = await getAuthUser();
+    const [properties, totals] = await Promise.all([
+        db.property.count({ where: { profileId: user.id } }),
+        db.booking.aggregate({
+            where: { property: { profileId: user.id } },
+            _sum: { totalNights: true, orderTotal: true }
+        })
+    ]);
+
+    return {
+        properties,
+        nights: totals._sum.totalNights ?? 0,
+        amount: totals._sum.orderTotal ?? 0
+    }
+}

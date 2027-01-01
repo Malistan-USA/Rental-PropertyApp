@@ -5,8 +5,13 @@ import { Checkbox } from '../ui/checkbox';
 import { amenities, type Amenity } from '@/utils/amenities';
 
 function AmenitiesInput({ defaultValue }: { defaultValue?: Amenity[] }) {
-    const [selectedAmenities, setSelectedAmenities] = useState<Amenity[]>(
-        defaultValue || amenities
+
+    const [selectedAmenities, setSelectedAmenities] = useState<Amenity[]>(() =>
+        amenities.map((item) => ({
+            ...item,
+            selected:
+                defaultValue?.find((saved) => saved.name === item.name)?.selected ?? item.selected,
+        }))
     );
 
     const handleChange = (name: string) => {

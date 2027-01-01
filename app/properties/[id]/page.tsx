@@ -8,12 +8,12 @@ import PropertyDetails from '@/components/properties/PropertyDetails';
 import UserInfo from '@/components/properties/UserInfo';
 import { Separator } from '@/components/ui/separator';
 import { canReviewProperty, fetchPropertyDetails } from '@/utils/actions';
-import BookingCalendar from '@/components/booking/BookingCalendar';
 import DynamicMap from '@/components/properties/DynamicMap';
 import ShareButton from '@/components/properties/ShareButton';
 import PropertyRating from '@/components/card/PropertyRating';
 import SubmitReview from '@/components/reviews/SubmitReview';
 import PropertyReviews from '@/components/reviews/PropertyReviews';
+import BookingWrapper from '@/components/booking/BookingWrapper';
 
 type PropertyDetailsPageProps = {
     params: Promise<{ id: string }>;
@@ -47,7 +47,7 @@ async function PropertyDetailsPage({ params }: PropertyDetailsPageProps) {
                 <div className='lg:col-span-8'>
                     <div className='flex gap-x-4 items-center'>
                         <h2 className='text-xl font-bold'>{property.name}</h2>
-                        <PropertyRating propertyId={property.id} />
+                        <PropertyRating propertyId={property.id} inPage />
                     </div>
                     <PropertyDetails details={{ bedrooms, baths, guests, beds }} />
                     <UserInfo profile={property.profile} />
@@ -58,8 +58,11 @@ async function PropertyDetailsPage({ params }: PropertyDetailsPageProps) {
                     <DynamicMap countryCode={property.country} />
                 </div>
                 <div className='lg:col-span-4 flex flex-col items-center'>
-                    {/* calendar */}
-                    <BookingCalendar />
+                    <BookingWrapper
+                        propertyId={property.id}
+                        price={property.price}
+                        bookings={property.bookings}
+                    />
                 </div>
             </section>
             {canReview && <SubmitReview propertyId={property.id} />}

@@ -10,7 +10,7 @@ import {
     XIcon
 } from 'react-share';
 import { Button } from '../ui/button';
-import { Popover, PopoverContent, PopoverTrigger } from "@radix-ui/react-popover";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 
 function ShareButton({ propertyId, name }: { propertyId: string; name: string }) {
 

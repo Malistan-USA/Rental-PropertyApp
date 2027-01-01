@@ -1,28 +1,51 @@
 'use client';
 
-import { useState } from "react";
-import { differenceInCalendarDays } from "date-fns";
-import { type DateRange } from "react-day-picker";
-import { Calendar } from "../ui/calendar";
+import { subDays } from 'date-fns';
+import { type DateRange } from 'react-day-picker';
+import { Calendar } from '../ui/calendar';
+import { useToast } from '../ui/use-toast';
+import { toLocalDay } from '@/utils/calendar';
+import { type Booking } from '@/utils/types';
 
-function BookingCalendar() {
-    const [range, setRange] = useState<DateRange | undefined>();
-    const nights = range?.from && range?.to ? differenceInCalendarDays(range.to, range.from) : 0;
+type BookingCalendarProps = {
+    bookings: Booking[];
+    range: DateRange | undefined;
+    setRange: (range: DateRange | undefined) => void;
+}
+function BookingCalendar({ bookings, range, setRange }: BookingCalendarProps) {
+
+    const { toast } = useToast();
+
+    const bookedPeriods = bookings.map(({ checkIn, checkOut }) => ({
+        from: toLocalDay(checkIn),
+        to: subDays(toLocalDay(checkOut), 1)
+    }));
+
+    const handleSelect = (newRange: DateRange | undefined) => {
+        const from = newRange?.from;
+        const to = newRange?.to;
+
+        const hasBookedDates = from && to && bookedPeriods.some((period) => from <= period.to && to > period.from);
+
+        if (hasBookedDates) {
+            toast({ description: 'Some dates are booked. Please select again.' });
+            setRange(undefined);
+            return
+        }
+
+        setRange(newRange)
+    };
 
     return (
-        <div>
-            <Calendar
-                mode="range"
-                selected={range}
-                onSelect={setRange}
-                disabled={{ before: new Date() }}
-                className="rounded-md border"
-            />
-            <p className="mt-4 text-center text-sm text-muted-foreground">
-                {nights > 0 ? `Nights selected: ${nights}` : 'select your dates'}
-            </p>
-        </div>
+        <Calendar
+            mode='range'
+            selected={range}
+            onSelect={handleSelect}
+            disabled={[{ before: new Date() }, ...bookedPeriods]}
+            className='rounded-md border mb-4'
+        />
     )
+
 };
 
 
